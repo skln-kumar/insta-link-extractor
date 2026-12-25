@@ -10,9 +10,9 @@ permissions:
 
 env:
   # One target per line: profile name or #hashtag.
+  # Hashtags always need a login; public profiles may work without one.
   INSTA_TARGETS: |
-    INSTAGRAM_PROFILE_HERE
-    #HASHTAG_HERE
+    handlytech
   GDRIVE_REMOTE: gdrive-private
   GDRIVE_DIR: insta-links
   LINKS_FILE: links.tsv
@@ -42,11 +42,16 @@ jobs:
           mkdir -p ~/.config/rclone
           printf '%s' "$GDRIVE_CREDENTIALS" | base64 -d > ~/.config/rclone/rclone.conf
 
-      - name: Write Instagram session
+      - name: Write Instagram session (optional)
         env:
           IG_SESSIONFILE: ${{ secrets.IG_SESSIONFILE }}
         run: |
-          printf '%s' "$IG_SESSIONFILE" | base64 -d > "$RUNNER_TEMP/ig_session"
+          if [ -n "$IG_SESSIONFILE" ]; then
+            printf '%s' "$IG_SESSIONFILE" | base64 -d > "$RUNNER_TEMP/ig_session"
+            echo "SESSION_ARG=--sessionfile=$RUNNER_TEMP/ig_session" >> "$GITHUB_ENV"
+          else
+            echo "No IG_SESSIONFILE secret set; running anonymously."
+          fi
 
       - name: Download existing links file
         run: |
@@ -57,7 +62,7 @@ jobs:
         run: |
           while IFS= read -r target; do
             [ -z "$target" ] && continue
-            instaloader --sessionfile "$RUNNER_TEMP/ig_session" \
+            instaloader ${SESSION_ARG:+$SESSION_ARG} \
               --no-pictures --no-videos --no-video-thumbnails --no-profile-pic \
               --no-captions --no-compress-json \
               --dirname-pattern "insta_meta/{target}" \
