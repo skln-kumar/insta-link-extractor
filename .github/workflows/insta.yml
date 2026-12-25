@@ -1,0 +1,72 @@
+name: Instagram link extractor
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # One target per line: profile name or #hashtag.
+  INSTA_TARGETS: |
+    INSTAGRAM_PROFILE_HERE
+    #HASHTAG_HERE
+  GDRIVE_REMOTE: gdrive-private
+  GDRIVE_DIR: insta-links
+  LINKS_FILE: links.tsv
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install instaloader and rclone
+        run: |
+          python -m pip install --quiet --upgrade instaloader
+          curl -fsSL https://downloads.rclone.org/rclone-current-linux-amd64.zip -o /tmp/rclone.zip
+          unzip -q /tmp/rclone.zip -d /tmp/rclone
+          sudo install -m 755 /tmp/rclone/rclone-*-linux-amd64/rclone /usr/local/bin/rclone
+          rclone version | head -n 1
+
+      - name: Write rclone config
+        env:
+          GDRIVE_CREDENTIALS: ${{ secrets.GDRIVE_CREDENTIALS }}
+        run: |
+          mkdir -p ~/.config/rclone
+          printf '%s' "$GDRIVE_CREDENTIALS" | base64 -d > ~/.config/rclone/rclone.conf
+
+      - name: Write Instagram session
+        env:
+          IG_SESSIONFILE: ${{ secrets.IG_SESSIONFILE }}
+        run: |
+          printf '%s' "$IG_SESSIONFILE" | base64 -d > "$RUNNER_TEMP/ig_session"
+
+      - name: Download existing links file
+        run: |
+          rclone copyto "$GDRIVE_REMOTE:$GDRIVE_DIR/$LINKS_FILE" "$LINKS_FILE" || true
+          touch "$LINKS_FILE"
+
+      - name: Download post metadata
+        run: |
+          while IFS= read -r target; do
+            [ -z "$target" ] && continue
+            instaloader --sessionfile "$RUNNER_TEMP/ig_session" \
+              --no-pictures --no-videos --no-video-thumbnails --no-profile-pic \
+              --no-captions --no-compress-json \
+              --dirname-pattern "insta_meta/{target}" \
+              --filename-pattern "{date_utc}_UTC_{shortcode}" \
+              "$target" || echo "target failed: $target"
+          done <<< "$INSTA_TARGETS"
+
+      - name: Extract links
+        run: python3 extract_links.py insta_meta "$LINKS_FILE"
+
+      - name: Upload links file to Drive
+        run: rclone copyto "$LINKS_FILE" "$GDRIVE_REMOTE:$GDRIVE_DIR/$LINKS_FILE"
